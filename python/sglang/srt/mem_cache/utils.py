@@ -20,6 +20,7 @@ import torch
 
 from sglang.srt.disaggregation.kv_events import _external_extra_key_namespace
 from sglang.srt.environ import envs
+from sglang.srt.mem_cache.session_priority import SessionPriorityStrategy
 from sglang.srt.mem_cache.cpp_utils.native_hash import get_native_hash
 from sglang.srt.mem_cache.evict_policy import (
     EvictionStrategy,
@@ -44,6 +45,7 @@ _EVICTION_POLICY_FACTORIES: dict[str, Callable[..., EvictionStrategy]] = {
     "slru": SLRUStrategy,
     "tlru": TLRUStrategy,
     "state_cost": StateCostStrategy,
+    "session_priority": SessionPriorityStrategy,
     # Each component's own order under joint eviction (uses_joint_lru).
     "joint_lru": LRUStrategy,
 }

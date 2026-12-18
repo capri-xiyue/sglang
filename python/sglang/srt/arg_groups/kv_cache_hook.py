@@ -554,6 +554,12 @@ def handle_cache_compatibility(server_args: Any) -> None:
         # Building the strategy checks its cost coefficients.
         StateCostStrategy(**(cfg.radix_eviction_policy_config or {}))
 
+    if cfg.radix_eviction_policy == "session_priority":
+        from sglang.srt.mem_cache.session_priority import SessionPriorityStrategy
+
+        # Building the strategy validates its session priority parameters.
+        SessionPriorityStrategy(**(cfg.radix_eviction_policy_config or {}))
+
     if cfg.enable_hierarchical_cache and cfg.disable_radix_cache:
         raise ValueError(
             "The arguments enable-hierarchical-cache and disable-radix-cache are mutually exclusive "

@@ -956,6 +956,14 @@ class BasePrefixCache(ABC, PrefixCacheTrait):
     def release_radix_session(self, session_id: str) -> None:
         pass
 
+    def update_session_priority(
+        self,
+        session_id: str,
+        priority: float,
+        ttl_s: Optional[float] = None,
+    ) -> bool:
+        return False
+
     def retained_window_tokens(self) -> int:
         """KV tokens held outside the prefix tree and streaming-session records"""
         return 0

@@ -111,6 +111,7 @@ class MambaComponent(TreeComponent):
         )
         self._cost_watermark = 0.0
         self._cost_heap: list[tuple[float, int, UnifiedTreeNode]] = []
+        self._sp_heap: list[tuple[tuple[float, float], int, UnifiedTreeNode]] = []
         from sglang.srt.mem_cache.kv_cache_configurator import (
             host_only_mamba_checkpoint,
         )
@@ -568,7 +569,11 @@ class MambaComponent(TreeComponent):
     def _evict_device_start(self, request_cnt: int) -> None:
         """Begin the device-eviction walk from this component's LRU cursor."""
         self._evict_device_request_cnt = request_cnt
-        if self.state_cost is not None:
+        sp_strategy = getattr(self.tree_core, "_session_priority_strategy", None)
+        if sp_strategy is not None:
+            self._sp_begin_walk(sp_strategy)
+            self._evict_device_cursor = None
+        elif self.state_cost is not None:
             self._cost_begin_walk()
             self._evict_device_cursor = None
         elif self.tree_core.enable_session_radix_cache:
@@ -595,6 +600,11 @@ class MambaComponent(TreeComponent):
         from the partition sentinel with session refs on, else it restarts at
         the LRU tail.
         """
+        sp_strategy = getattr(self.tree_core, "_session_priority_strategy", None)
+        if sp_strategy is not None:
+            return self._sp_next_node(
+                sp_strategy, tracker, device_frees, host_frees, cache_actions
+            )
         if self.state_cost is not None:
             return self._cost_next_node(
                 tracker, device_frees, host_frees, cache_actions
@@ -676,11 +686,58 @@ class MambaComponent(TreeComponent):
 
     def _evict_device_end(self) -> None:
         """Clear the device-eviction walk cursor state."""
+        self._sp_heap = []
         if self.state_cost is not None:
             self._cost_heap = []
         elif self.tree_core.enable_session_radix_cache:
             self.tree_core.lru_lists[self.component_type].cursor_end()
         self._evict_device_cursor = None
+
+    def _sp_begin_walk(self, sp_strategy) -> None:
+        sp_strategy.expire_stale_sessions()
+        lru = self.tree_core.lru_lists[self.component_type]
+        heap = []
+        x = lru.get_lru_no_lock()
+        while x is not None:
+            heap.append((sp_strategy.get_state_priority(x), x.id, x))
+            x = lru.get_prev_no_lock(x)
+        heapq.heapify(heap)
+        self._sp_heap = heap
+
+    def _sp_pop(self, sp_strategy) -> Optional[UnifiedTreeNode]:
+        heap = self._sp_heap
+        while heap:
+            prio, node_id, node = heapq.heappop(heap)
+            if not self._cost_is_candidate(node):
+                continue
+            current = sp_strategy.get_state_priority(node)
+            if current > prio:
+                heapq.heappush(heap, (current, node_id, node))
+                continue
+            return node
+        return None
+
+    def _sp_next_node(
+        self,
+        sp_strategy,
+        tracker: dict[ComponentType, int],
+        device_frees: dict[ComponentType, list[torch.Tensor]],
+        host_frees: dict[ComponentType, list[torch.Tensor]],
+        cache_actions: list[CacheAction | ComponentAction],
+    ) -> NodeId | InternalStateBackup | None:
+        if tracker[self.component_type] >= self._evict_device_request_cnt:
+            return None
+        x = self._evict_device_cursor
+        self._evict_device_cursor = None
+        if x is None or not self._cost_is_candidate(x):
+            x = self._sp_pop(sp_strategy)
+        if x is None:
+            return None
+        if x in self.tree_core.evictable_device_leaves:
+            return x.id
+        return self._evict_internal_state(
+            x, tracker, device_frees, host_frees, cache_actions
+        )
 
     def _cost_mark_used(self, node: UnifiedTreeNode) -> None:
         """Stamp a state at the watermark: cached, resumed, or released by its

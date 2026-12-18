@@ -191,6 +191,9 @@ class FullComponent(TreeComponent):
 
     def _evict_device_start(self, request_cnt: int) -> None:
         self._ensure_eviction_strategy()
+        sp_strategy = getattr(self.tree_core, "_session_priority_strategy", None)
+        if sp_strategy is not None:
+            sp_strategy.expire_stale_sessions()
         self._evict_device_request_cnt = request_cnt
         self._evict_device_last_node = None
         self._evict_device_heap = [

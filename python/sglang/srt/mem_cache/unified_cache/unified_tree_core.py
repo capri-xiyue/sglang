@@ -88,6 +88,7 @@ from sglang.srt.mem_cache.unified_cache.unified_tree_core_interface import (
     UnifiedTreeCoreInterface,
     uses_joint_lru,
 )
+from sglang.srt.mem_cache.session_priority import SessionPriorityStrategy
 from sglang.srt.mem_cache.utils import (
     compute_node_hash_values,
     get_eviction_strategy,
@@ -512,6 +513,11 @@ class UnifiedTreeCore(UnifiedTreeCoreInterface):
         self.eviction_strategy = get_eviction_strategy(
             params.eviction_policy.lower(), params.eviction_policy_config
         )
+        self._session_priority_strategy: Optional[SessionPriorityStrategy] = (
+            self.eviction_strategy
+            if isinstance(self.eviction_strategy, SessionPriorityStrategy)
+            else None
+        )
         # The node _tlru_* lens are read only by TLRUStrategy.get_priority;
         # every other policy skips the per-insert bookkeeping entirely.
         self.tlru_bookkeeping = params.eviction_policy.lower() == "tlru"
@@ -533,6 +539,14 @@ class UnifiedTreeCore(UnifiedTreeCoreInterface):
         self.components: tuple[TreeComponent, ...] = tuple(
             self.components_by_type.values()
         )
+        if self._session_priority_strategy is not None:
+            state_comp = next(
+                (c for c in self.components if c.family == TREE_STATE), None
+            )
+            if state_comp is not None:
+                self._session_priority_strategy.configure_state_component(
+                    state_comp.component_type
+                )
         # The joint_lru policy keeps the joint LRU, on the unified memory pool's
         # Full/SWA trees only (uses_joint_lru).
         self._keeps_joint_lru = uses_joint_lru(params, self.component_types)
@@ -599,6 +613,8 @@ class UnifiedTreeCore(UnifiedTreeCoreInterface):
 
         self.evictable_device_leaves: set[UnifiedTreeNode] = set()
         self.evictable_host_leaves: set[UnifiedTreeNode] = set()
+        if self._session_priority_strategy is not None:
+            self._session_priority_strategy.reset()
         self.host_lru_lists = {
             ct: UnifiedLRUList(
                 ct,
@@ -1704,6 +1720,8 @@ class UnifiedTreeCore(UnifiedTreeCoreInterface):
 
         for component in self.components:
             component.redistribute_on_node_split(new_parent=new_node, child=child)
+        if self._session_priority_strategy is not None:
+            self._session_priority_strategy.on_node_split(new_node, child)
         new_node.parent.children[key.child_key(self.page_size)] = new_node
 
         # Buffer-mode dependencies are tracked by the cache, without an ack here.
@@ -2590,6 +2608,15 @@ class UnifiedTreeCore(UnifiedTreeCoreInterface):
 
         # Detach from the appropriate LRU list(s)
         ct = comp.component_type
+        if (
+            self._session_priority_strategy is not None
+            and EvictLayer.DEVICE in target
+            and device_freed > 0
+        ):
+            if ct == BASE_COMPONENT_TYPE:
+                self._session_priority_strategy.on_node_evicted(node)
+            elif comp.family == TREE_STATE:
+                self._session_priority_strategy.on_state_evicted(node)
         if (
             self.joint_lru is not None
             and ct == self.joint_window_type

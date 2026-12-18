@@ -2102,6 +2102,16 @@ class UnifiedRadixCache(BasePrefixCache):
             if not isinstance(req.finished_reason, FINISH_ABORT):
                 self.session_refs.register_session_ref(req=req, leaf=last_node)
 
+        sp_strategy = getattr(self.tree_core, "_session_priority_strategy", None)
+        if sp_strategy is not None and is_finished:
+            from sglang.srt.managers.req_types import FINISH_ABORT
+
+            sp_strategy.on_request_finished(
+                req,
+                self.tree_core.node_by_id(last_node),
+                aborted=isinstance(req.finished_reason, FINISH_ABORT),
+            )
+
         # After the last prefill chunk, decode retires the request's own window, so
         # the rest of the forward must enter the tree now to keep a window at its end.
         if (
@@ -6018,7 +6028,21 @@ class UnifiedRadixCache(BasePrefixCache):
         return self.session_refs.ensure_session_generation(session_id)
 
     def release_radix_session(self, session_id: str) -> int:
+        sp_strategy = getattr(self.tree_core, "_session_priority_strategy", None)
+        if sp_strategy is not None:
+            sp_strategy.on_session_released(session_id)
         return self.session_refs.release_radix_session(session_id)
+
+    def update_session_priority(
+        self,
+        session_id: str,
+        priority: float,
+        ttl_s: Optional[float] = None,
+    ) -> bool:
+        sp_strategy = getattr(self.tree_core, "_session_priority_strategy", None)
+        if sp_strategy is not None:
+            return sp_strategy.update_session_priority(session_id, priority, ttl_s)
+        return False
 
     # ---- Streaming session API (delegates to self.session) ----
 

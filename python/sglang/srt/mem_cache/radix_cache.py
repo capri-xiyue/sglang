@@ -48,6 +48,7 @@ from sglang.srt.mem_cache.base_prefix_cache import (
     MatchPrefixParams,
     MatchResult,
 )
+from sglang.srt.mem_cache.session_priority import SessionPriorityStrategy
 from sglang.srt.mem_cache.cpp_utils.native_hash import (
     get_native_hash,
     get_native_media_hash,
@@ -398,6 +399,11 @@ class RadixCache(BasePrefixCache):
             "lru" if self.disable else self.eviction_policy,
             None if self.disable else params.eviction_policy_config,
         )
+        self._session_priority_strategy: Optional[SessionPriorityStrategy] = (
+            self.eviction_strategy
+            if isinstance(self.eviction_strategy, SessionPriorityStrategy)
+            else None
+        )
 
         self.evictable_leaves = set()
         self.reset()
@@ -411,6 +417,8 @@ class RadixCache(BasePrefixCache):
         enable_kv_cache_events: bool = False,
         dynamo_kv_event_format: bool = False,
         kv_event_lora_names: Optional[LoRANameTable] = None,
+        eviction_policy: str = "lru",
+        eviction_policy_config: Optional[dict[str, Any]] = None,
     ) -> RadixCache:
         """Init a radix cache without memory pools for simulation purpose."""
         params = CacheInitParams(
@@ -421,6 +429,8 @@ class RadixCache(BasePrefixCache):
             enable_kv_cache_events=enable_kv_cache_events,
             dynamo_kv_event_format=dynamo_kv_event_format,
             kv_event_lora_names=kv_event_lora_names,
+            eviction_policy=eviction_policy,
+            eviction_policy_config=eviction_policy_config,
         )
         return RadixCache(params)
 
@@ -436,6 +446,8 @@ class RadixCache(BasePrefixCache):
         self.evictable_size_ = 0
         self.protected_size_ = 0
         self.evictable_leaves.clear()
+        if self._session_priority_strategy is not None:
+            self._session_priority_strategy.reset()
         self._empty_device_indices = torch.empty(
             (0,), dtype=torch.int64, device=self.device
         )
@@ -446,6 +458,22 @@ class RadixCache(BasePrefixCache):
             best_match_node=self.root_node,
         )
         self.kv_events.record_all_cleared()
+
+    def release_radix_session(self, session_id: str) -> None:
+        if self._session_priority_strategy is not None:
+            self._session_priority_strategy.on_session_released(session_id)
+
+    def update_session_priority(
+        self,
+        session_id: str,
+        priority: float,
+        ttl_s: Optional[float] = None,
+    ) -> bool:
+        if self._session_priority_strategy is not None:
+            return self._session_priority_strategy.update_session_priority(
+                session_id, priority, ttl_s
+            )
+        return False
 
     def match_prefix(self, params: MatchPrefixParams) -> MatchResult:
         """Find the longest cached prefix of ``key`` in the radix tree.
@@ -631,6 +659,14 @@ class RadixCache(BasePrefixCache):
         self.unlock(req.lock)
         req.lock = self.lock(new_last_node)
         req.last_node = new_last_node
+        if self._session_priority_strategy is not None and req.finished():
+            from sglang.srt.managers.req_types import FINISH_ABORT
+
+            self._session_priority_strategy.on_request_finished(
+                req,
+                new_last_node,
+                aborted=isinstance(req.finished_reason, FINISH_ABORT),
+            )
 
     def pretty_print(self):
         self._print_helper(self.root_node, 0)
@@ -644,6 +680,8 @@ class RadixCache(BasePrefixCache):
             return EvictResult()
 
         start_time = time.perf_counter()
+        if self._session_priority_strategy is not None:
+            self._session_priority_strategy.expire_stale_sessions()
         num_tokens = params.num_tokens
         leaves = list(self.evictable_leaves)
         eviction_heap = [
@@ -786,6 +824,8 @@ class RadixCache(BasePrefixCache):
         new_node.event_hash_value, child.event_hash_value = split_node_hash_value(
             child.event_hash_value, split_len, self.page_size
         )
+        if self._session_priority_strategy is not None:
+            self._session_priority_strategy.on_node_split(new_node, child)
 
         return new_node
 
@@ -875,6 +915,8 @@ class RadixCache(BasePrefixCache):
         self.evictable_size_ -= len(node.key)
         if node in self.evictable_leaves:
             self.evictable_leaves.remove(node)
+        if self._session_priority_strategy is not None:
+            self._session_priority_strategy.on_node_evicted(node)
         self._update_leaf_status(node.parent)
 
     def _update_leaf_status(self, node: TreeNode):

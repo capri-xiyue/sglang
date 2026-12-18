@@ -266,6 +266,7 @@ RADIX_EVICTION_POLICY_CHOICES = [
     "tlru",
     "joint_lru",
     "state_cost",
+    "session_priority",
 ]
 
 RL_ON_POLICY_TARGET_CHOICES = ["fsdp"]

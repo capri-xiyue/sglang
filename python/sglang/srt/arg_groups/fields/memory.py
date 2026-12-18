@@ -41,6 +41,10 @@ class Memory(msgspec.Struct):
                 "https://www.alphaxiv.org/abs/2611.flashstate, code "
                 "https://github.com/FutureMLS-Lab/FlashStates, project page "
                 "https://flashstates.ai), and acts as 'lru' on other models. "
+                "'session_priority' implements generic session-scoped weighted GPU "
+                "eviction controlled out-of-band via /update_session_priority and "
+                "/close_session, aggregating per-session weights along shared RadixTree "
+                "prefixes and falling back to LRU for untagged requests. "
                 "See "
                 "https://docs.sglang.io/docs/advanced_features/radix_eviction_policy "
                 "for what each policy optimizes for."
@@ -63,7 +67,9 @@ class Memory(msgspec.Struct):
                 "next_prompt_estimate (ints, tokens), e.g. "
                 "'{\"threshold\": 4096, \"next_prompt_estimate\": 512}'; 'state_cost' "
                 "takes the prefill cost coefficients d and e (floats, only their ratio "
-                'matters), e.g. \'{"d": 1.862e-5, "e": 3.33e-6}\'. An '
+                'matters), e.g. \'{"d": 1.862e-5, "e": 3.33e-6}\'; \'session_priority\' '
+                "takes default_priority, default_ttl_s, and aggregation ('sum' or 'max'), "
+                "e.g. '{\"default_ttl_s\": 600.0, \"aggregation\": \"sum\"}'. An "
                 "unrecognized key fails at startup, naming the key and the "
                 "policy. See "
                 "https://docs.sglang.io/docs/advanced_features/radix_eviction_policy#policy-parameters "

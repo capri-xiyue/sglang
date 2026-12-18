@@ -165,6 +165,7 @@ from sglang.srt.managers.io_struct import (
     CheckpointState,
     CheckWeightsReqInput,
     CloseSessionReqInput,
+    UpdateSessionPriorityReqInput,
     ConfigureLoggingReq,
     ContinueGenerationReqInput,
     DestroyWeightsUpdateGroupReqInput,
@@ -1763,6 +1764,18 @@ async def close_session(obj: Annotated[CloseSessionReqInput, Body()], request: R
     """Close the session."""
     try:
         await _global_state.tokenizer_manager.close_session(obj, request)
+        return Response(status_code=200)
+    except Exception as e:
+        return _create_error_response(e)
+
+
+@app.api_route("/update_session_priority", methods=["POST"])
+async def update_session_priority(
+    obj: Annotated[UpdateSessionPriorityReqInput, Body()], request: Request
+):
+    """Out-of-band update of a session's KV-cache eviction priority and TTL."""
+    try:
+        await _global_state.tokenizer_manager.update_session_priority(obj, request)
         return Response(status_code=200)
     except Exception as e:
         return _create_error_response(e)

@@ -2910,6 +2910,14 @@ class CloseSessionReqInput(BaseReq, kw_only=True):
     session_id: str
 
 
+class UpdateSessionPriorityReqInput(BaseReq, kw_only=True):
+    """Out-of-band update of a session's KV-cache eviction priority and TTL."""
+
+    session_id: str
+    priority: float
+    ttl_s: Optional[float] = None
+
+
 class ReleaseUocrDocReqInput(BaseReq, kw_only=True):
     """Free the KV a split document retained for its next window."""
 

@@ -178,6 +178,7 @@ from sglang.srt.managers.io_struct import (
     ConfigureLoggingReq,
     ContinueGenerationReqInput,
     ControlAckOutput,
+    UpdateSessionPriorityReqInput,
     DestroyWeightsUpdateGroupReqInput,
     DetachHiCacheStorageReqInput,
     DetachHiCacheStorageReqOutput,
@@ -2229,6 +2230,7 @@ class Scheduler(
                 (AbortReq, self.abort_request),
                 (OpenSessionReqInput, self.open_session),
                 (CloseSessionReqInput, self.close_session),
+                (UpdateSessionPriorityReqInput, self.update_session_priority),
                 (ReleaseUocrDocReqInput, self.release_uocr_doc),
                 (
                     UpdateWeightFromDiskReqInput,
@@ -2773,6 +2775,7 @@ class Scheduler(
         FreezeGCReq,
         ConfigureLoggingReq,
         CloseSessionReqInput,
+        UpdateSessionPriorityReqInput,
     )
 
     def _rust_control_ack(self, recv_req):
@@ -7978,13 +7981,23 @@ class Scheduler(
         return None
 
     def close_session(self, recv_req: CloseSessionReqInput):
-        if self.enable_session_radix_cache:
+        is_session_priority = (
+            get_memory().radix_eviction_policy.lower() == "session_priority"
+        )
+        if self.enable_session_radix_cache or is_session_priority:
             self.tree_cache.release_radix_session(recv_req.session_id)
-        if (
-            recv_req.session_id in self.session_controller
-            or not self.enable_session_radix_cache
+        if recv_req.session_id in self.session_controller or not (
+            self.enable_session_radix_cache or is_session_priority
         ):
             self.session_controller.close(recv_req)
+
+    def update_session_priority(self, recv_req: UpdateSessionPriorityReqInput):
+        if get_memory().radix_eviction_policy.lower() == "session_priority":
+            self.tree_cache.update_session_priority(
+                recv_req.session_id,
+                recv_req.priority,
+                recv_req.ttl_s,
+            )
 
     def release_uocr_doc(self, recv_req: ReleaseUocrDocReqInput):
         """Free the window a split document retained for its next window."""

@@ -92,6 +92,7 @@ from sglang.srt.managers.io_struct import (
     UnloadLoRAAdapterReqOutput,
     UpdateCacheLinkerReqInput,
     UpdateCacheLinkerReqOutput,
+    UpdateSessionPriorityReqInput,
     UpdateWeightsFromDistributedReqInput,
     UpdateWeightsFromDistributedReqOutput,
     UpdateWeightsFromIPCReqInput,
@@ -1186,6 +1187,13 @@ class TokenizerControlMixin:
     async def close_session(
         self: TokenizerManager,
         obj: CloseSessionReqInput,
+        request: Optional[fastapi.Request] = None,
+    ):
+        await self._async_dispatch_to_scheduler(obj)
+
+    async def update_session_priority(
+        self: TokenizerManager,
+        obj: UpdateSessionPriorityReqInput,
         request: Optional[fastapi.Request] = None,
     ):
         await self._async_dispatch_to_scheduler(obj)
